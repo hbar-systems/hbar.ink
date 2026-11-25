@@ -26,6 +26,12 @@
 //   line starts       "# " "## " "- " "1. " "[] " "> " become structure as you type
 //   Formatted words are kept as f.html (a small sanitised subset); f.text stays the plain words.
 //
+// Margin cards (INK-SPEAK-1, 2026-11-25; the brain-app uses them for spoken words):
+//   api.add(text, o)       a fragment placed by the host (words that were spoken), below the rest
+//   api.cards(id, list)    cards beside fragment id: [{ angle, text }], each marked "not your words"
+//   drag a card            it becomes its own fragment where you let go, still marked (from: 'brain')
+//   A card is never written into a fragment and never becomes part of the page by itself.
+//
 // The muse rule: questions only (anything that does not end in "?" is dropped,
 // never shown), and no code path writes a muse question into a fragment.
 
@@ -283,7 +289,7 @@
       }
     }
     function grow() {
-      const bottom = Math.max(0, ...[...canvas.querySelectorAll('.fc-frag')].map(e => e.offsetTop + e.offsetHeight))
+      const bottom = Math.max(0, ...[...canvas.querySelectorAll('.fc-frag, .fc-card')].map(e => e.offsetTop + e.offsetHeight))
       // never below the host's own CSS min-height; grows with the words
       canvas.style.minHeight = opts.minHeight ? opts.minHeight + 'px' : ''
       const need = bottom + 220
@@ -331,6 +337,7 @@
         f.text = textOf(t); f.ts = iso()
         wet(e)
         if (museFor === id) placeMuse()
+        if (cardsFor === id) placeCards()
         commitSoon(); persist(); grow()
       })
       t.addEventListener('focus', () => { e.classList.add('edit'); if (EDIT) { editing = id; placeAa() } })
@@ -372,6 +379,7 @@
     }
 
     function onMove(ev) {
+      if (cdrag) { onCardMove(ev); return }
       if (!drag || ev.pointerId !== drag.pid) return
       if (!drag.moved && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < 5) return
       if (!drag.moved) {
@@ -385,6 +393,7 @@
       drag.e.style.top = (ev.clientY - cr.top - drag.dy) + 'px'
     }
     function onUp(ev) {
+      if (cdrag) { onCardUp(ev); return }
       if (!drag || ev.pointerId !== drag.pid) return
       const d = drag; drag = null
       const f = byId(d.id)
@@ -394,7 +403,7 @@
         f.y = Math.max(12, parseFloat(d.e.style.top) || 0)
         d.e.classList.remove('drag')
         settle(d.e)
-        place(d.e, f); unstack(); grow()
+        place(d.e, f); unstack(); grow(); placeCards()
         commit(); persist()
         return
       }
@@ -429,12 +438,13 @@
           if (f.html != null && !f.text) f.text = textOf(t)
         } else if ((force || document.activeElement !== t) && textOf(t) !== f.text) t.textContent = f.text || ''
         e.classList.toggle('locked', !!f.locked)
+        e.classList.toggle('brain', f.from === 'brain')
         setFace(e, f)
         if (!e.classList.contains('drag')) place(e, f)
         if (first && !reduce) { e.style.setProperty('--i', String(Math.min(i, 12))); e.classList.add('arrive') }
       })
       for (const e of [...canvas.querySelectorAll('.fc-frag')]) if (!live.has(e) && !e.classList.contains('gone')) e.remove()
-      unstack(); grow(); updateHint()
+      unstack(); grow(); updateHint(); placeCards()
       if (first) setTimeout(() => canvas.querySelectorAll('.arrive').forEach(e => e.classList.remove('arrive')), 1600)
     }
     function updateHint() {
@@ -505,6 +515,140 @@
       const q = toQuestion(res)
       if (!q) { showMuse('the muse kept quiet.', true); return }
       showMuse(q, false) // shown beside the words, never written into them
+    }
+
+    // ---------- margin cards: the brain's words beside yours (INK-SPEAK-1, 2026-11-25) ----------
+    // A few cards stand in the margin beside one fragment, each marked as not the
+    // writer's words. No code path writes a card into a fragment. A card becomes
+    // part of the page only when the hand drags it there, and then it is its own
+    // fragment, still marked (from: 'brain', by: 'the brain · <angle>').
+    const CARDS_KEY = key + ':cards'
+    let cardsFor = null, cardList = [], cdrag = null
+    function saveCards() {
+      const keep = cardList.filter(c => !c.quiet)
+      try { if (keep.length) localStorage.setItem(CARDS_KEY, JSON.stringify({ for: cardsFor, cards: keep })); else localStorage.removeItem(CARDS_KEY) } catch (e) {}
+    }
+    function cardEls() { return [...canvas.querySelectorAll('.fc-card')] }
+    function placeCards() {
+      const es = cardEls().filter(e => !e.classList.contains('drag'))
+      if (!es.length) return
+      const a = cardsFor && canvas.querySelector('[data-id="' + cardsFor + '"]')
+      const w = W()
+      const cw = Math.min(280, w - 24)
+      let left = Math.max(12, w - cw - 16), top = 24
+      if (a) {
+        const at = parseFloat(a.style.top) || a.offsetTop
+        const right = a.offsetLeft + a.offsetWidth + 22
+        if (w >= 640 && right + cw + 10 <= w) { left = right; top = at }                                   // the margin to the right
+        else if (w >= 640 && a.offsetLeft - cw - 22 >= 10) { left = a.offsetLeft - cw - 22; top = at }      // or to the left
+        else { left = Math.max(12, Math.min(w - cw - 12, a.offsetLeft + 10)); top = at + a.offsetHeight + 12 } // phones: under the words
+      }
+      for (const e of es) { e.style.width = cw + 'px'; e.style.left = left + 'px'; e.style.top = top + 'px'; top += e.offsetHeight + 10 }
+      grow()
+    }
+    function renderCards() {
+      cardEls().forEach(e => e.remove())
+      cardList.forEach((c, i) => {
+        const e = el('div', 'fc-card' + (c.quiet ? ' quiet' : ''))
+        e.dataset.i = String(i)
+        if (c.angle) e.dataset.angle = c.angle
+        e.setAttribute('role', 'note')
+        e.setAttribute('aria-label', c.quiet ? 'note' : c.angle + ': not your words')
+        const head = el('div', 'fc-card-head')
+        if (!c.quiet) head.append(el('span', 'fc-card-angle', c.angle || 'response'), el('span', 'fc-card-not', 'not your words'))
+        const x = el('button', 'fc-card-x', '×')
+        x.type = 'button'; x.setAttribute('aria-label', 'let it go')
+        head.append(x)
+        e.append(head, el('div', 'fc-card-txt', c.text))
+        if (!c.quiet) e.append(el('div', 'fc-card-foot', 'drag onto the page to keep'))
+        if (!reduce && c.fresh) { e.style.setProperty('--i', String(i)); e.classList.add('arrive') }
+        delete c.fresh
+        canvas.append(e)
+      })
+      placeCards()
+    }
+    function setCards(id, list) {
+      cardsFor = id || null
+      cardList = (Array.isArray(list) ? list : [])
+        .filter(c => c && typeof c.text === 'string' && c.text.trim())
+        .slice(0, 6)
+        .map(c => ({ angle: c.angle ? String(c.angle).slice(0, 24) : '', text: c.text.trim().slice(0, 600), quiet: !!c.quiet, fresh: true }))
+      if (!cardList.length) cardsFor = null
+      renderCards(); saveCards(); grow()
+    }
+    function dropCard(i) {
+      cardList.splice(i, 1)
+      if (!cardList.length) cardsFor = null
+      renderCards(); saveCards(); grow()
+    }
+    canvas.addEventListener('pointerdown', ev => {
+      const e = ev.target.closest && ev.target.closest('.fc-card')
+      if (!e || ev.button) return
+      if (ev.target.closest('.fc-card-x') || e.classList.contains('quiet')) return
+      const r = e.getBoundingClientRect()
+      cdrag = { e, i: +e.dataset.i, sx: ev.clientX, sy: ev.clientY, dx: ev.clientX - r.left, dy: ev.clientY - r.top, moved: false, pid: ev.pointerId }
+      ev.preventDefault()
+    })
+    canvas.addEventListener('click', ev => {
+      const x = ev.target.closest && ev.target.closest('.fc-card-x')
+      if (x) dropCard(+x.closest('.fc-card').dataset.i)
+    })
+    function onCardMove(ev) {
+      if (ev.pointerId !== cdrag.pid) return
+      if (!cdrag.moved && Math.hypot(ev.clientX - cdrag.sx, ev.clientY - cdrag.sy) < 6) return
+      if (!cdrag.moved) {
+        cdrag.moved = true
+        cdrag.e.classList.remove('arrive'); cdrag.e.classList.add('drag')
+        try { cdrag.e.setPointerCapture(cdrag.pid) } catch (e) {}
+      }
+      const cr = canvas.getBoundingClientRect()
+      cdrag.e.style.left = (ev.clientX - cr.left - cdrag.dx) + 'px'
+      cdrag.e.style.top = (ev.clientY - cr.top - cdrag.dy) + 'px'
+    }
+    // let go far enough from the margin and the card becomes a fragment there; else it goes back
+    function onCardUp(ev) {
+      if (ev.pointerId !== cdrag.pid) return
+      const d = cdrag; cdrag = null
+      if (!d.moved) return
+      const c = cardList[d.i]
+      const far = Math.hypot(ev.clientX - d.sx, ev.clientY - d.sy) >= 40
+      d.e.classList.remove('drag')
+      if (!c || !far || ev.type === 'pointercancel') { placeCards(); return }
+      const f = {
+        id: uid(), text: c.text,
+        x: Math.max(0, Math.min(1, (parseFloat(d.e.style.left) || 0) / W())),
+        y: Math.max(12, parseFloat(d.e.style.top) || 0),
+        font: null, ts: iso(), from: 'brain', by: 'the brain · ' + (c.angle || 'response'),
+        meta: { angle: c.angle || null, answers: cardsFor },
+      }
+      F.push(f)
+      cardList.splice(d.i, 1)
+      if (!cardList.length) cardsFor = null
+      renderCards(); saveCards()
+      render()
+      const e = canvas.querySelector('[data-id="' + f.id + '"]')
+      if (e) settle(e)
+      commit(); persist()
+    }
+    function addFragment(text, o) {
+      o = o || {}
+      text = String(text || '').trim()
+      if (!text) return null
+      const bottom = Math.max(0, ...[...canvas.querySelectorAll('.fc-frag')].map(e => e.offsetTop + e.offsetHeight))
+      const f = {
+        id: uid(), text,
+        x: o.x != null ? o.x : (W() < 640 ? 0.04 : 0.08),
+        y: o.y != null ? o.y : (bottom ? bottom + 28 : 40),
+        font: null, ts: iso(), from: o.from || 'him',
+      }
+      if (o.by) f.by = String(o.by)
+      if (o.meta) f.meta = o.meta
+      F.push(f)
+      render()
+      const e = canvas.querySelector('[data-id="' + f.id + '"]')
+      if (e) { e.classList.add('fresh'); wet(e) }
+      commit(); persist()
+      return f.id
     }
 
     // ---------- the quill: one small window to shape the words (opts.edit) ----------
@@ -945,7 +1089,7 @@
       }
     }
 
-    function onResize() { F.forEach(f => { const e = canvas.querySelector('[data-id="' + f.id + '"]'); if (e) place(e, f) }); unstack(); grow(); placeMuse(); if (EDIT) { placeAa(); if (quillOpen()) placeQuill() } }
+    function onResize() { F.forEach(f => { const e = canvas.querySelector('[data-id="' + f.id + '"]'); if (e) place(e, f) }); unstack(); grow(); placeMuse(); placeCards(); if (EDIT) { placeAa(); if (quillOpen()) placeQuill() } }
 
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -956,6 +1100,11 @@
 
     render(true)
     commit()
+    // cards left in the margin come back with the page
+    try {
+      const o = JSON.parse(localStorage.getItem(CARDS_KEY) || 'null')
+      if (o && Array.isArray(o.cards) && o.cards.length) { setCards(o.for, o.cards); cardEls().forEach(e => e.classList.remove('arrive')) }
+    } catch (e) {}
     // a first visit still writes its migrated/seeded page down at once
     try { if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ v: 1, updated: iso(), fragments: F })) } catch (e) {}
 
@@ -973,6 +1122,12 @@
         remember(); openQuill(true)
       },
       markdown: id => toMarkdown(byId(id)),
+      // INK-SPEAK-1: words placed by the host, and the margin cards beside them
+      add: addFragment,
+      cards: setCards,
+      clearCards: () => setCards(null, []),
+      cardsShown: () => ({ for: cardsFor, cards: cardList.map(c => ({ angle: c.angle, text: c.text, quiet: c.quiet })) }),
+      reveal: id => { const e = canvas.querySelector('[data-id="' + id + '"]'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' }) },
       destroy: () => {
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)

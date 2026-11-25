@@ -33,6 +33,22 @@
 // v0.7 carried forward: sealing ceremony, search filter, export .md/.pdf,
 // document-level font/theme/size pickers.
 //
+// v0.14 — speaking (INK-SPEAK-1, 2026-11-25). The page view has a mic:
+//   press, speak, press again. The words come back through the brain's speech
+//   door (audio.transcribe) and land on the page as a fragment of yours. Then
+//   one llm.complete call returns three angles (question, counter, extension)
+//   as three margin cards, each marked "not your words". Nothing of them is
+//   written into the page; a card you drag onto the page becomes its own
+//   fragment, still marked, and `drop into brain` refuses it.
+//   At ai 0% the words still land (the speech door is this box); no angles.
+//   Three doors to the microphone, tried in this order:
+//     1. the host's: bridge verb audio.capture { action: probe | start | stop | cancel }.
+//        The console records in its own origin and answers stop with { text }.
+//        (An app frame has an opaque origin and browsers refuse it the microphone
+//        even with allow="microphone": measured 2026-11-25, "Invalid security origin".)
+//     2. the frame's own (getUserMedia), where the frame has a real origin.
+//     3. the device's recorder (a file input), which works in today's frame.
+//
 // v0.11 — the muse in the margin (ops/ideas.md, 2026-06-24). Silent by
 //   default; on cue (Cmd/Ctrl+J or the `muse` button) the brain asks ONE
 //   question about the thought in front of you, via llm.complete. Rules:
@@ -1591,6 +1607,9 @@ ${dropsHtml}
     host: document.getElementById('page-host'),
     drop: document.getElementById('page-drop'),
     muse: document.getElementById('page-muse'),
+    speak: document.getElementById('page-speak'),
+    speakLabel: document.getElementById('page-speak-label'),
+    speakFile: document.getElementById('page-speak-file'),
     status: document.getElementById('page-status'),
     viewBtns: Array.from(document.querySelectorAll('.ink-view button')),
   }
@@ -1644,10 +1663,12 @@ ${dropsHtml}
 
   async function dropFragment() {
     if (!page) return
-    const frags = page.fragments().filter(f => !f.locked && f.text.trim())
+    const frags = page.fragments().filter(f => !f.locked && f.from !== 'brain' && f.text.trim())
     const f = page.focused() || frags.find(x => x.id === lastFrag) ||
       frags.sort((a, b) => (a.ts < b.ts ? 1 : -1))[0]
     if (!f || !f.text.trim()) { pageEls.status.textContent = 'write first, then drop'; setTimeout(() => { pageEls.status.textContent = '' }, 1800); return }
+    // a card that was dragged in is the brain's words: it stays on the page, it is not sealed as yours
+    if (f.from === 'brain') { pageNote('those are the brain\'s words: they stay on the page', 2600); return }
     // through the one drop path: the editor takes the fragment's words, commit() seals them
     els.input.textContent = ''
     f.text.split('\n').forEach(line => { const d = document.createElement('div'); d.textContent = line; if (!line) d.appendChild(document.createElement('br')); els.input.appendChild(d) })
@@ -1664,6 +1685,227 @@ ${dropsHtml}
   pageEls.muse.addEventListener('click', () => { if (page) page.askMuse() })
   // commit() reports into the drops view's status; mirror it on the page
   new MutationObserver(() => { pageEls.status.textContent = els.status.textContent }).observe(els.status, { childList: true, characterData: true, subtree: true })
+
+  // ---------- v0.14 speaking (INK-SPEAK-1, 2026-11-25) ----------
+  const SPEAK_MAX_MS = 180000
+  const ANGLES_SYSTEM =
+    "You stand in the margin of this person's private writing page. You are " +
+    "their own brain. They just spoke a thought aloud and it is on the page in " +
+    "their words. Give three short responses from three different angles, each " +
+    "on its own line, in exactly this form and order:\n" +
+    "Q: one question that opens the strange door, not the obvious one. It ends in a question mark.\n" +
+    "C: one counter: the strongest honest objection, or the opposite reading, said plainly.\n" +
+    "E: one extension: where the thought goes if it is true, one step further than they went.\n" +
+    "Each is one or two sentences, under 40 words. Nothing before the three " +
+    "lines and nothing after. Never praise, never summarise what they said, " +
+    "never rewrite their sentence, never offer wording they could paste in. " +
+    "Use their words and images, not generic ones; you may reach through one of " +
+    "their own past thoughts from your corpus. Answer in the language they spoke."
+  const ANGLE_NAMES = { q: 'question', question: 'question', c: 'counter', counter: 'counter', e: 'extension', extension: 'extension' }
+
+  // "Q: ... / C: ... / E: ..." -> up to three cards. A line that is not one of the
+  // three is dropped; a question without a question mark is dropped.
+  function parseAngles(raw) {
+    const got = {}
+    let cur = null
+    String(raw || '').split(/\r?\n/).forEach(line => {
+      const m = line.match(/^[\s>*_#\-\d.)]*(question|counter|extension|q|c|e)\s*\**\s*[:：]\s*(.*)$/i)
+      if (m) {
+        const k = ANGLE_NAMES[m[1].toLowerCase()]
+        if (k in got) { cur = null; return }
+        got[k] = m[2]; cur = k
+      } else if (cur && line.trim()) got[cur] += ' ' + line.trim()
+    })
+    const tidy = t => String(t || '').replace(/\s+/g, ' ').replace(/^[\s"“'«*_]+|[\s"”'»*_]+$/g, '').trim()
+    const out = []
+    ;['question', 'counter', 'extension'].forEach(k => {
+      let t = tidy(got[k])
+      if (k === 'question') { const i = t.lastIndexOf('?'); t = i < 0 ? '' : t.slice(0, i + 1) }
+      if (t.length < 6) return
+      if (t.length > 420) t = t.slice(0, 417).replace(/\s+\S*$/, '') + '…'
+      out.push({ angle: k, text: t })
+    })
+    return out
+  }
+
+  let rec = null, speakBusy = false, noteT = null
+  // door 1: does the host record for its apps? Asked once at boot; an older console answers unknown_intent.
+  let hostMic = false
+  // door 2: an opaque origin is refused the microphone, and Chromium says up front what the frame's policy is
+  let micClosed = (() => {
+    try { if (self.origin === 'null') return true } catch {}
+    try { const fp = document.featurePolicy || document.permissionsPolicy; return !!(fp && fp.allowsFeature && !fp.allowsFeature('microphone')) } catch { return false }
+  })()
+  if (window.parent !== window) {
+    callBridge('audio.capture', { action: 'probe' }, 4000)
+      .then(r => { hostMic = !!(r && (r.ok || (r.error && r.error.code === 'permission_denied'))) })
+      .catch(() => {})
+  }
+
+  function pageNote(text, ms) {
+    pageEls.status.textContent = text
+    clearTimeout(noteT)
+    if (ms) noteT = setTimeout(() => { if (pageEls.status.textContent === text) pageEls.status.textContent = '' }, ms)
+  }
+  function speakState(state, label) {
+    pageEls.speak.dataset.state = state
+    pageEls.speak.setAttribute('aria-pressed', state === 'rec' ? 'true' : 'false')
+    pageEls.speak.disabled = state === 'busy'
+    pageEls.speakLabel.textContent = label || 'speak'
+  }
+  function pickMime() {
+    const c = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
+    try { return c.find(m => window.MediaRecorder.isTypeSupported(m)) || '' } catch { return '' }
+  }
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader()
+      r.onload = () => { const s = String(r.result || ''); resolve(s.slice(s.indexOf(',') + 1)) }
+      r.onerror = () => reject(r.error || new Error('read failed'))
+      r.readAsDataURL(blob)
+    })
+  }
+  function openRecorder() {
+    pageNote('no microphone in this frame: the device\'s recorder opens instead', 5000)
+    try { pageEls.speakFile.value = '' } catch {}
+    pageEls.speakFile.click()
+  }
+
+  async function startSpeak() {
+    if (window.parent === window) { pageNote('speaking lives in the brain; open hbar.ink inside it.', 4000); return }
+    if (hostMic) { startHostSpeak(); return }
+    if (micClosed || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { openRecorder(); return }
+    let stream
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch {
+      micClosed = true
+      pageNote('the microphone is closed here: press speak again for the device\'s recorder', 6000)
+      return
+    }
+    const mime = pickMime()
+    let mr
+    try { mr = new window.MediaRecorder(stream, mime ? { mimeType: mime } : undefined) } catch {
+      stream.getTracks().forEach(t => t.stop()); micClosed = true; openRecorder(); return
+    }
+    const chunks = []
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data) }
+    mr.onstop = () => {
+      stream.getTracks().forEach(t => t.stop())
+      clearInterval(rec && rec.tick); clearTimeout(rec && rec.cap)
+      rec = null
+      heard(new Blob(chunks, { type: mr.mimeType || mime || 'audio/webm' }))
+    }
+    rec = { mr }
+    runClock()
+    mr.start(1000)
+    pageNote('')
+  }
+  function runClock() {
+    const t0 = Date.now()
+    const show = () => { const s = Math.floor((Date.now() - t0) / 1000); speakState('rec', Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' · stop') }
+    rec.tick = setInterval(show, 500)
+    rec.cap = setTimeout(stopSpeak, SPEAK_MAX_MS)
+    show()
+  }
+  function stopSpeak() {
+    if (!rec) return
+    if (rec.host) { stopHostSpeak(); return }
+    if (rec.mr.state !== 'inactive') rec.mr.stop()
+  }
+
+  // door 1: the console holds the microphone; the app only says start and stop
+  async function startHostSpeak() {
+    speakBusy = true
+    speakState('busy', 'opening…')
+    let r = null
+    try { r = await callBridge('audio.capture', { action: 'start' }, 60000) } catch { r = null }
+    speakBusy = false
+    if (!r || !r.ok) {
+      speakState('idle')
+      const code = (r && r.error && r.error.code) || 'no_answer'
+      pageNote(code === 'permission_denied' ? 'speaking needs audio.transcribe: update hbar.ink in Apps and accept the new scope.'
+        : code === 'mic_denied' ? 'the microphone is not allowed for this console: allow it in the address bar, then press again.'
+        : `the microphone did not open (${code}).`, 7000)
+      return
+    }
+    rec = { host: true }
+    runClock()
+    pageNote('')
+  }
+  async function stopHostSpeak() {
+    clearInterval(rec.tick); clearTimeout(rec.cap)
+    rec = null
+    speakBusy = true
+    speakState('busy', 'hearing…')
+    let r = null
+    try { r = await callBridge('audio.capture', { action: 'stop' }, 300000) } catch { r = null }
+    speakBusy = false
+    speakState('idle')
+    landed(r)
+  }
+
+  // audio in hand: words onto the page, then three angles into the margin
+  async function heard(blob) {
+    if (speakBusy) return
+    if (!blob || blob.size < 600) { speakState('idle'); pageNote('nothing was heard.', 3000); return }
+    if (blob.size > 24 * 1024 * 1024) { speakState('idle'); pageNote('that recording is too long (over 24 MB).', 4000); return }
+    speakBusy = true
+    speakState('busy', 'hearing…')
+    let reply = null
+    try {
+      const type = (blob.type || 'audio/webm').split(';')[0]
+      const ext = /mp4|m4a|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : /wav/.test(type) ? 'wav' : /mpeg|mp3/.test(type) ? 'mp3' : 'webm'
+      reply = await callBridge('audio.transcribe', { base64: await blobToBase64(blob), mime: type, name: (blob.name && String(blob.name)) || 'spoken.' + ext }, 300000)
+    } catch { reply = null }
+    speakBusy = false
+    speakState('idle')
+    landed(reply)
+  }
+
+  // the speech door answered: { text }. Words onto the page, then the three angles.
+  async function landed(reply) {
+    if (!reply) { pageNote('no brain answered: your words were not heard.', 5000); return }
+    if (!reply.ok) {
+      const code = (reply.error && reply.error.code) || 'transcribe_failed'
+      pageNote(code === 'permission_denied' ? 'speaking needs audio.transcribe: update hbar.ink in Apps and accept the new scope.'
+        : code === 'no_speech_door' ? 'this brain has no speech door yet.'
+        : `the words did not come through (${code}).`, 7000)
+      return
+    }
+    const text = String((reply.result && reply.result.text) || '').trim()
+    if (!text) { pageNote('no words were heard.', 3000); return }
+    ensurePage()
+    const id = page.add(text, { meta: { spoken: true } })
+    if (!id) return
+    lastFrag = id
+    page.reveal(id)
+    if (currentAiWeight === 0) { pageNote('ai 0%: your words stay local, no responses.', 4000); return }
+    page.cards(id, [{ quiet: true, text: 'three angles are on their way…' }])
+    let r2 = null
+    try {
+      r2 = await callBridge('llm.complete', {
+        messages: [
+          { role: 'system', content: ANGLES_SYSTEM },
+          { role: 'user', content: 'What they just said aloud:\n\n' + text.slice(-MUSE_MAX_INPUT) },
+        ],
+        max_tokens: 512,
+      }, 120000)
+    } catch { r2 = null }
+    const waiting = page.cardsShown()
+    if (waiting.for !== id || !waiting.cards.length || !waiting.cards[0].quiet) return // let go, or a newer take, while it was thinking
+    if (!r2) { page.cards(id, [{ quiet: true, text: 'the brain is out of reach; your words are on the page.' }]); return }
+    if (!r2.ok) {
+      const code = (r2.error && r2.error.code) || 'llm_complete_failed'
+      page.cards(id, [{ quiet: true, text: code === 'permission_denied' ? 'responses need llm.invoke: update hbar.ink in Apps.' : `the brain is quiet (${code}).` }])
+      return
+    }
+    const cards = parseAngles(r2.result && r2.result.text)
+    page.cards(id, cards.length ? cards : [{ quiet: true, text: 'the brain kept quiet.' }])
+  }
+
+  pageEls.speak.addEventListener('mousedown', e => e.preventDefault())
+  pageEls.speak.addEventListener('click', () => { if (speakBusy) return; if (rec) stopSpeak(); else startSpeak() })
+  pageEls.speakFile.addEventListener('change', () => { const f = pageEls.speakFile.files && pageEls.speakFile.files[0]; if (f) heard(f) })
+  window.addEventListener('pagehide', () => { if (rec && rec.host) { try { window.parent.postMessage({ type: 'audio.capture', payload: { action: 'cancel' }, request_id: 'bye-' + Date.now() }, window.location.origin) } catch {} } else stopSpeak() })
 
   // ---------- boot ----------
   try { document.execCommand('defaultParagraphSeparator', false, 'div') } catch {}

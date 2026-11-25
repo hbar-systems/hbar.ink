@@ -10,8 +10,8 @@
 dialect: brain-app/v1
 id: hbar-ink
 name: hbar.ink
-version: 0.13.0
-description: Single-user writing instrument. Write anywhere on the page, shape the words from one small window (bold, highlight, headings, lists, font shape), drop a fragment into the brain. Physicist symbols. The muse asks one question on cue.
+version: 0.14.0
+description: Single-user writing instrument. Write anywhere on the page, shape the words, or speak them: they land as yours and three angles answer in the margin, never in the page. Drop a fragment into the brain. The muse asks one question on cue.
 license: AGPL-3.0
 
 author:
@@ -31,7 +31,8 @@ entries:
 
 permissions:
   - memory.write
-  - llm.invoke   # v0.11: the muse in the margin, on cue only
+  - llm.invoke   # v0.11: the muse in the margin, on cue only; v0.14: three angles after you speak
+  - audio.transcribe   # v0.14: the mic on the page; spoken words through the box's speech door
 
 requires_layers:
   - layer: episodic

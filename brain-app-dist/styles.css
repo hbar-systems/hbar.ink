@@ -1121,3 +1121,34 @@ html.view-page .ink-drops,
 html.view-page .ink-tools,
 html.view-page #greek-toggle,
 html.view-page #palette-toggle { display: none !important; }
+
+/* ---------- v0.14 speaking (INK-SPEAK-1, 2026-11-25) ---------- */
+/* the bar stays under the thumb while the page grows */
+html.view-page .ink-page-bar { position: sticky; bottom: 0; z-index: 15; background: var(--bg); padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+.ink-speak {
+  display: inline-flex; align-items: center; gap: 7px;
+  min-height: 34px; padding: 0 14px 0 11px;
+  font: 500 12px var(--face-mono); letter-spacing: .04em;
+  color: var(--accent); background: transparent;
+  border: 1px solid var(--accent); border-radius: 999px; cursor: pointer;
+  transition: background-color .25s ease, color .25s ease, box-shadow .3s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.ink-speak:hover { box-shadow: 0 0 0 4px var(--glow, rgba(214,150,70,.25)); }
+.ink-speak-dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.ink-speak[data-state="rec"] { color: var(--bg); background: var(--accent); font-variant-numeric: tabular-nums; animation: ink-speak-pulse 1.6s ease-in-out infinite; }
+.ink-speak[data-state="rec"] svg { display: none; }
+.ink-speak[data-state="rec"] .ink-speak-dot { display: block; animation: ink-speak-blink 1s steps(2, start) infinite; }
+.ink-speak[data-state="busy"] { opacity: .65; cursor: default; }
+@keyframes ink-speak-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--glow, rgba(214,150,70,.35)) } 50% { box-shadow: 0 0 0 9px rgba(0,0,0,0) } }
+@keyframes ink-speak-blink { to { visibility: hidden } }
+.ink-speak-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); pointer-events: none; }
+@media (max-width: 640px) {
+  .ink-page-wrap { padding: 0 10px 0; }
+  .ink-page-bar { gap: 8px; }
+  .ink-page-bar .ink-page-legend { display: none; }
+  .ink-speak { min-height: 44px; padding: 0 18px 0 14px; font-size: 13px; }
+  .ink-page-bar .ink-tool-btn, .ink-page-bar .ink-drop-btn { min-height: 44px; }
+  .ink-page-bar .ink-status { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .ink-speak, .ink-speak-dot { animation: none !important; } }
