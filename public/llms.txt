@@ -1,0 +1,18 @@
+# hbar.ink
+
+> A writing instrument. It gives you a clean space to write. Two modes: Writer's Room (light, for drafting) and Night Ink (dark, for immersion).
+
+- Drafts live in your browser's local storage. There are no accounts.
+- You can copy any draft out as Markdown at any time.
+
+## Pages
+
+- [Write](https://ink.hbar.systems)
+- [About](https://ink.hbar.systems/about)
+- [Legal](https://ink.hbar.systems/legal)
+- [Impressum](https://ink.hbar.systems/impressum)
+
+## Network
+
+- [hbar.systems](https://hbar.systems)
+- Contact: hello@hbar.systems
