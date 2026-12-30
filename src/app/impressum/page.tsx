@@ -26,7 +26,7 @@ export default function Impressum() {
           </h1>
 
           <div className="space-y-4 text-gray-700 leading-relaxed">
-            <p><strong className="text-gray-900">Operated by:</strong> hbar Overtwo</p>
+            <p><strong className="text-gray-900">Operated by:</strong> Yury Chernyak, an individual (sole proprietor). There is no company.</p>
             <p>
               <strong className="text-gray-900">Postal address:</strong>{' '}
               400 Rella Blvd, Ste 207-632, Montebello, NY 10901, United States
