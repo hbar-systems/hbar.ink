@@ -342,7 +342,7 @@ export default function Home() {
 
       <footer className="px-6 py-6" style={{ borderTop: '1px solid var(--ink-border)', position: 'relative', zIndex: 1 }}>
         <div className="max-w-3xl mx-auto flex justify-between items-center text-[11px] text-gray-400">
-          <span>part of <a href="https://hbar.systems" target="_blank" rel="noopener noreferrer" className="hover:text-gray-700 transition-colors">hbar.systems</a></span>
+          <span>part of <a href="https://hbar.systems" target="_blank" rel="noopener noreferrer" className="hover:text-gray-700 transition-colors">hbar.systems</a> · <a href="https://legal.hbar.systems/impressum" className="hover:text-gray-700 transition-colors">Legal notice</a> · <a href="https://legal.hbar.systems/privacy" className="hover:text-gray-700 transition-colors">Privacy</a></span>
           <span style={{ fontFamily: 'ui-monospace, "DM Mono", monospace' }}>hbar.ink v0.13 · <a href="/v0.12" className="hover:text-gray-700 transition-colors">v0.12</a> · <a href="/v0.11" className="hover:text-gray-700 transition-colors">v0.11</a></span>
         </div>
       </footer>
